@@ -210,6 +210,19 @@ export default function SocialScanner() {
   const LS = { display:"block", fontSize:"11px", color:"#f0a500", fontFamily:"'Courier New', monospace", letterSpacing:"2px", marginBottom:"8px" };
   const BB = { border:"1px solid #2d3748", background:"transparent", color:"#718096", padding:"5px 10px", borderRadius:"3px", cursor:"pointer", fontSize:"10px", fontFamily:"'Courier New', monospace", letterSpacing:"1px", transition:"all 0.15s", whiteSpace:"nowrap" };
 
+  // Strip [unverified] prefix and ensure URL has a protocol
+  const cleanUrl = (url) => {
+    if (!url) return "";
+    let u = url.replace(/^\[unverified\]\s*/i, "").trim();
+    if (u && !u.match(/^https?:\/\//i)) u = "https://" + u;
+    return u;
+  };
+  const copyUrl = (key, url) => {
+    navigator.clipboard.writeText(cleanUrl(url)).catch(() => {});
+    setCopied(prev => ({ ...prev, [key]: true }));
+    setTimeout(() => setCopied(prev => ({ ...prev, [key]: false })), 2000);
+  };
+
   return (
     <div style={{ minHeight:"100vh", background:"#0a0c10", color:"#e2e8f0", fontFamily:"Georgia, serif" }}>
       <style>{`
@@ -403,7 +416,7 @@ export default function SocialScanner() {
 
                             {/* Post */}
                             <td style={{ padding:"14px 12px", verticalAlign:"top", width:"240px" }}>
-                              <a href={r.url} target="_blank" rel="noreferrer"
+                              <a href={cleanUrl(r.url)} target="_blank" rel="noreferrer"
                                 style={{ color:"#e2e8f0", textDecoration:"none", fontSize:"13px", lineHeight:"1.4", display:"block", marginBottom:"5px" }}
                                 onMouseEnter={e => e.target.style.color="#f0a500"}
                                 onMouseLeave={e => e.target.style.color="#e2e8f0"}
@@ -451,8 +464,21 @@ export default function SocialScanner() {
                             </td>
 
                             {/* Actions */}
-                            <td style={{ padding:"14px 12px", verticalAlign:"top", width:"80px" }}>
-                              <a href={r.url} target="_blank" rel="noreferrer" style={{ ...BB, display:"inline-block", textDecoration:"none", textAlign:"center", color:"#4a5568", fontSize:"10px" }}>↗ OPEN</a>
+                            <td style={{ padding:"14px 12px", verticalAlign:"top", width:"130px" }}>
+                              <div style={{ display:"flex", flexDirection:"column", gap:"6px" }}>
+                                {cleanUrl(r.url) ? (
+                                  <a href={cleanUrl(r.url)} target="_blank" rel="noreferrer"
+                                    style={{ ...BB, display:"inline-block", textDecoration:"none", textAlign:"center", color:"#718096", fontSize:"10px" }}>↗ OPEN</a>
+                                ) : (
+                                  <span style={{ ...BB, display:"inline-block", textAlign:"center", color:"#2d3748", fontSize:"10px", cursor:"not-allowed" }}>↗ OPEN</span>
+                                )}
+                                <button onClick={() => copyUrl(`u${i}`, r.url)} style={{
+                                  ...BB,
+                                  background: copied[`u${i}`] ? "#22543d" : "transparent",
+                                  borderColor: copied[`u${i}`] ? "#48bb78" : "#2d3748",
+                                  color: copied[`u${i}`] ? "#48bb78" : "#718096",
+                                }}>{copied[`u${i}`] ? "✓ URL COPIED" : "COPY URL"}</button>
+                              </div>
                             </td>
                           </tr>
                         );
