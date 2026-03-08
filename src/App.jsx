@@ -16,8 +16,6 @@ const TIME_RANGES = [
 
 const DEFAULT_STYLE = `Value-oriented, data-driven, Taleb-influenced. Short and declarative. Contrarian when the narrative diverges from fundamentals. References options positioning and asymmetric risk/reward when relevant. Never promotional. Adds specific data points or a structural observation the author missed.`;
 
-const API_KEY = import.meta.env.VITE_ANTHROPIC_API_KEY || "";
-
 function buildSystemPrompt(style, positions, platforms, days) {
   const posStr = positions.filter(p => p.ticker).map(p =>
     `- ${p.ticker}: ${p.direction}${p.structure ? ` via ${p.structure}` : ""}${p.notes ? ` — ${p.notes}` : ""}`
@@ -133,34 +131,23 @@ export default function SocialScanner() {
   const updateComment = (i, val) =>
     setResults(prev => prev.map((r, idx) => idx === i ? { ...r, comment: val } : r));
 
-  const callAnthropic = async (body) => {
-    const res = await fetch("https://api.anthropic.com/v1/messages", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-api-key": API_KEY,
-        "anthropic-version": "2023-06-01",
-        "anthropic-dangerous-direct-browser-calls": "true",
-      },
-      body: JSON.stringify(body),
-    });
-    const data = await res.json();
-    if (data.error) throw new Error(data.error.message);
-    return data;
-  };
-
   const handleSearch = async () => {
     if (!topic.trim() || platforms.length === 0) return;
-    if (!API_KEY) { setError("Missing VITE_ANTHROPIC_API_KEY — add it in Vercel environment variables."); return; }
     setLoading(true); setError(""); setResults([]); setFilter("All"); setRegen({});
     try {
-      const data = await callAnthropic({
-        model: "claude-sonnet-4-20250514",
-        max_tokens: 4000,
-        system: buildSystemPrompt(style, positions, platforms, days),
-        tools: [{ type: "web_search_20250305", name: "web_search" }],
-        messages: [{ role: "user", content: `Search for posts from the last ${days} days about: ${topic.trim()}\n\nReturn results as a raw JSON array only.` }]
+      const res = await fetch("/api/claude", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model: "claude-sonnet-4-20250514",
+          max_tokens: 4000,
+          system: buildSystemPrompt(style, positions, platforms, days),
+          tools: [{ type: "web_search_20250305", name: "web_search" }],
+          messages: [{ role: "user", content: `Search for posts from the last ${days} days about: ${topic.trim()}\n\nReturn results as a raw JSON array only.` }]
+        })
       });
+      const data = await res.json();
+      if (data.error) throw new Error(data.error.message);
       const text = (data.content || []).filter(b => b.type === "text").map(b => b.text).join("");
       const match = text.match(/\[[\s\S]*\]/);
       if (!match) throw new Error("Could not parse results. Please try again.");
@@ -172,11 +159,17 @@ export default function SocialScanner() {
   const handleRegenerate = async i => {
     setRegen(prev => ({ ...prev, [i]: { loading: true, text: "", copied: false } }));
     try {
-      const data = await callAnthropic({
-        model: "claude-sonnet-4-20250514",
-        max_tokens: 400,
-        messages: [{ role: "user", content: buildRegenPrompt(style, positions, results[i]) }]
+      const res = await fetch("/api/claude", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model: "claude-sonnet-4-20250514",
+          max_tokens: 400,
+          messages: [{ role: "user", content: buildRegenPrompt(style, positions, results[i]) }]
+        })
       });
+      const data = await res.json();
+      if (data.error) throw new Error(data.error.message);
       const text = (data.content || []).filter(b => b.type === "text").map(b => b.text).join("").trim();
       setRegen(prev => ({ ...prev, [i]: { loading: false, text, copied: false } }));
     } catch (e) {
@@ -222,7 +215,6 @@ export default function SocialScanner() {
       <style>{`
         @keyframes pulse{0%,100%{opacity:0.2}50%{opacity:1}}
         @keyframes spin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
-        *{box-sizing:border-box}
         ::-webkit-scrollbar{width:5px;height:5px}
         ::-webkit-scrollbar-track{background:#0a0c10}
         ::-webkit-scrollbar-thumb{background:#2d3748;border-radius:3px}
@@ -243,7 +235,7 @@ export default function SocialScanner() {
 
       <div style={{ display:"flex", minHeight:"calc(100vh - 53px)" }}>
 
-        {/* PROFILE TAB */}
+        {/* ── PROFILE ── */}
         {tab === "profile" && (
           <div style={{ flex:1, padding:"32px", maxWidth:"820px", margin:"0 auto" }}>
             <h2 style={{ fontFamily:"'Courier New', monospace", fontSize:"12px", color:"#f0a500", letterSpacing:"2px", marginBottom:"28px", marginTop:0 }}>INVESTOR PROFILE</h2>
@@ -293,11 +285,13 @@ export default function SocialScanner() {
           </div>
         )}
 
-        {/* SEARCH TAB */}
+        {/* ── SEARCH ── */}
         {tab === "search" && (
           <div style={{ flex:1, display:"flex", flexDirection:"column", overflow:"hidden" }}>
 
+            {/* Controls */}
             <div style={{ padding:"18px 32px", borderBottom:"1px solid #1e2530", background:"#0d1117" }}>
+              {/* Topic + button */}
               <div style={{ display:"flex", gap:"12px", alignItems:"center", marginBottom:"14px" }}>
                 <input value={topic} onChange={e => setTopic(e.target.value)} onKeyDown={e => e.key==="Enter" && handleSearch()}
                   placeholder="Ticker or topic — e.g. ADBE, Adobe AI monetization"
@@ -312,6 +306,7 @@ export default function SocialScanner() {
                 }}>{loading ? "SCANNING…" : "SCAN →"}</button>
               </div>
 
+              {/* Platform toggles + Time range */}
               <div style={{ display:"flex", gap:"20px", alignItems:"center", flexWrap:"wrap" }}>
                 <div style={{ display:"flex", gap:"6px", alignItems:"center" }}>
                   <span style={{ fontSize:"10px", color:"#4a5568", fontFamily:"'Courier New', monospace", letterSpacing:"1px", marginRight:"2px" }}>PLATFORMS</span>
@@ -355,6 +350,7 @@ export default function SocialScanner() {
               {error && <div style={{ marginTop:"10px", color:"#fc8181", fontSize:"12px", fontFamily:"sans-serif" }}>⚠ {error}</div>}
             </div>
 
+            {/* Loading */}
             {loading && (
               <div style={{ flex:1, display:"flex", flexDirection:"column", alignItems:"center", justifyContent:"center", gap:"16px" }}>
                 <div style={{ fontFamily:"'Courier New', monospace", color:"#f0a500", letterSpacing:"3px", fontSize:"12px" }}>SCANNING {platforms.join(" · ")} · LAST {days} DAYS</div>
@@ -364,8 +360,10 @@ export default function SocialScanner() {
               </div>
             )}
 
+            {/* Results */}
             {!loading && results.length > 0 && (
               <div style={{ flex:1, display:"flex", flexDirection:"column", overflow:"hidden" }}>
+                {/* Filter bar */}
                 <div style={{ padding:"9px 32px", borderBottom:"1px solid #1e2530", display:"flex", alignItems:"center", justifyContent:"space-between", background:"#0d1117" }}>
                   <div style={{ display:"flex", gap:"6px", alignItems:"center" }}>
                     <span style={{ fontSize:"10px", color:"#4a5568", fontFamily:"'Courier New', monospace", letterSpacing:"1px" }}>FILTER:</span>
@@ -379,6 +377,7 @@ export default function SocialScanner() {
                   <button onClick={downloadCSV} style={{ ...BB, padding:"5px 16px" }}>↓ CSV</button>
                 </div>
 
+                {/* Table */}
                 <div style={{ flex:1, overflowY:"auto", overflowX:"auto" }}>
                   <table style={{ width:"100%", borderCollapse:"collapse", minWidth:"1200px" }}>
                     <thead>
@@ -397,9 +396,12 @@ export default function SocialScanner() {
                             onMouseEnter={e => e.currentTarget.style.background="#0d1117"}
                             onMouseLeave={e => e.currentTarget.style.background="transparent"}
                           >
+                            {/* Platform */}
                             <td style={{ padding:"14px 12px", verticalAlign:"top", width:"70px" }}>
                               <span style={{ background:`${pm.color}20`, color:pm.color, border:`1px solid ${pm.color}44`, padding:"2px 7px", borderRadius:"2px", fontSize:"10px", fontFamily:"'Courier New', monospace", letterSpacing:"1px" }}>{pm.short}</span>
                             </td>
+
+                            {/* Post */}
                             <td style={{ padding:"14px 12px", verticalAlign:"top", width:"240px" }}>
                               <a href={r.url} target="_blank" rel="noreferrer"
                                 style={{ color:"#e2e8f0", textDecoration:"none", fontSize:"13px", lineHeight:"1.4", display:"block", marginBottom:"5px" }}
@@ -408,14 +410,25 @@ export default function SocialScanner() {
                               >{r.title}</a>
                               <div style={{ fontSize:"11px", color:"#4a5568", fontFamily:"sans-serif", fontStyle:"italic", lineHeight:"1.4" }}>{r.summary}</div>
                             </td>
+
+                            {/* Date / Author */}
                             <td style={{ padding:"14px 12px", verticalAlign:"top", width:"120px" }}>
                               <div style={{ fontSize:"11px", color:"#718096", fontFamily:"'Courier New', monospace", marginBottom:"3px" }}>{r.date}</div>
                               <div style={{ fontSize:"11px", color:"#4a5568", fontFamily:"'Courier New', monospace" }}>{r.author}</div>
                             </td>
+
+                            {/* Editable comment */}
                             <td style={{ padding:"10px 12px", verticalAlign:"top", width:"290px" }}>
                               <EditableComment value={r.comment} onChange={val => updateComment(i, val)} />
-                              <button onClick={() => copyText(`c${i}`, r.comment)} style={{ ...BB, marginTop:"6px", background:copied[`c${i}`]?"#22543d":"transparent", borderColor:copied[`c${i}`]?"#48bb78":"#2d3748", color:copied[`c${i}`]?"#48bb78":"#718096" }}>{copied[`c${i}`] ? "✓ COPIED" : "COPY"}</button>
+                              <button onClick={() => copyText(`c${i}`, r.comment)} style={{
+                                ...BB, marginTop:"6px",
+                                background:copied[`c${i}`]?"#22543d":"transparent",
+                                borderColor:copied[`c${i}`]?"#48bb78":"#2d3748",
+                                color:copied[`c${i}`]?"#48bb78":"#718096",
+                              }}>{copied[`c${i}`] ? "✓ COPIED" : "COPY"}</button>
                             </td>
+
+                            {/* Alt comment */}
                             <td style={{ padding:"10px 12px", verticalAlign:"top", width:"290px" }}>
                               {!rg.text && !rg.loading && (
                                 <button onClick={() => handleRegenerate(i)} style={{ ...BB, borderColor:"#f0a50044", color:"#f0a500", background:"#f0a50010" }}>⟳ GENERATE ALT</button>
@@ -436,6 +449,8 @@ export default function SocialScanner() {
                                 </>
                               )}
                             </td>
+
+                            {/* Actions */}
                             <td style={{ padding:"14px 12px", verticalAlign:"top", width:"80px" }}>
                               <a href={r.url} target="_blank" rel="noreferrer" style={{ ...BB, display:"inline-block", textDecoration:"none", textAlign:"center", color:"#4a5568", fontSize:"10px" }}>↗ OPEN</a>
                             </td>
@@ -448,6 +463,7 @@ export default function SocialScanner() {
               </div>
             )}
 
+            {/* Empty state */}
             {!loading && results.length===0 && !error && (
               <div style={{ flex:1, display:"flex", alignItems:"center", justifyContent:"center", flexDirection:"column", gap:"10px" }}>
                 <div style={{ fontSize:"11px", color:"#2d3748", fontFamily:"'Courier New', monospace", letterSpacing:"3px" }}>ENTER A TICKER OR TOPIC TO BEGIN</div>
