@@ -1,9 +1,9 @@
 import { useState, useRef, useEffect } from "react";
 
 const PLATFORM_META = {
-  "X/Twitter": { color: "#0a0a0a", short: "X" },
+  "X/Twitter": { color: "#1d9bf0", short: "X" },
   "Substack":  { color: "#ff6719", short: "SUB" },
-  "Reddit":    { color: "#ff0000", short: "RED" },
+  "Reddit":    { color: "#ff4500", short: "RED" },
 };
 
 const TIME_RANGES = [
@@ -55,8 +55,7 @@ Reddit — run this exact search query (do NOT use site: operator with date filt
   Only include posts where you can confirm the date from the snippet.`;
 
     return `${p}: search "[topic] ${monthYear}"`;
-  }).join("
-");
+  }).join("\n");
 
   return `Financial research assistant for an ex-PE/M&A value investor.
 STYLE: ${style.slice(0, 150)}
