@@ -1,9 +1,9 @@
 import { useState, useRef, useEffect } from "react";
 
 const PLATFORM_META = {
-  "X/Twitter": { color: "#1d9bf0", short: "X" },
+  "X/Twitter": { color: "#0a0a0a", short: "X" },
   "Substack":  { color: "#ff6719", short: "SUB" },
-  "Reddit":    { color: "#ff4500", short: "RED" },
+  "Reddit":    { color: "#ff0000", short: "RED" },
 };
 
 const TIME_RANGES = [
@@ -21,39 +21,61 @@ function buildSystemPrompt(style, positions, platforms, days) {
     `${p.ticker} ${p.direction}${p.structure ? ` (${p.structure})` : ""}`
   ).join(", ") || "none";
 
-  // Compute hard cutoff date string for search operators
   const cutoff = new Date();
   cutoff.setDate(cutoff.getDate() - days);
-  const cutoffStr = cutoff.toISOString().split("T")[0]; // YYYY-MM-DD
+  const cutoffStr = cutoff.toISOString().split("T")[0];
   const cutoffHuman = cutoff.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+  const year = cutoff.getFullYear();
+  const monthYear = cutoff.toLocaleDateString("en-US", { month: "long", year: "numeric" });
 
-  // Per-platform search instructions
   const platformInstructions = platforms.map(p => {
-    if (p === "X/Twitter") return `X/Twitter: search [topic] site:x.com after:${cutoffStr} — look for tweet threads and replies with analysis`;
-    if (p === "Substack") return `Substack: run TWO separate searches:
-      1. [topic] site:substack.com/p/ after:${cutoffStr}  (long-form posts)
-      2. [topic] site:substack.com after:${cutoffStr} notes  (short Substack Notes — URLs contain /note/ or /@username)
-      Prefer Notes results (short-form, Twitter-like) over long articles.`;
-    if (p === "Reddit") return `Reddit: search [topic] site:reddit.com after:${cutoffStr} — prefer r/investing, r/stocks, r/options`;
-    return `${p}: search [topic] after:${cutoffStr}`;
-  }).join("\n");
+    if (p === "X/Twitter") return `
+X/Twitter — run this exact search query:
+  "[topic] (investing OR stock OR earnings OR analysis) min_faves:10"
+  Then also try: "[topic] from:investor lang:en"
+  Pick threads/replies with actual analysis. X URLs look like: https://x.com/username/status/123456`;
+
+    if (p === "Substack") return `
+Substack — run BOTH of these searches separately:
+
+  SEARCH A (Notes — priority): "[topic] substack note ${year}"
+  Notes are short-form posts. Their URLs look like: https://substack.com/@authorname/note/p-XXXXXXXX
+  Search also for: "[topic] site:substack.com/@"
+  
+  SEARCH B (Posts — secondary): "[topic] site:substack.com/p/ ${year}"
+  
+  Return at least 1 Note if any found. Set type="note" for Notes, type="post" for articles.
+  Note URLs contain "/@" or "/note/". Post URLs contain "/p/".`;
+
+    if (p === "Reddit") return `
+Reddit — run this exact search query (do NOT use site: operator with date filters):
+  "[topic] reddit ${monthYear}"
+  Also try: "[topic] reddit.com r/investing OR r/stocks OR r/options ${year}"
+  Reddit post URLs look like: https://www.reddit.com/r/investing/comments/XXXXX/
+  Only include posts where you can confirm the date from the snippet.`;
+
+    return `${p}: search "[topic] ${monthYear}"`;
+  }).join("
+");
 
   return `Financial research assistant for an ex-PE/M&A value investor.
 STYLE: ${style.slice(0, 150)}
 POSITIONS: ${posStr}
 
-TASK: Find 2-3 results per platform about the topic. STRICT DATE RULE: only include content published AFTER ${cutoffHuman} (${cutoffStr}). Discard anything older — do not include it even if nothing else is found.
+TASK: Find 2-3 results per selected platform about the topic/ticker.
 
-SEARCH INSTRUCTIONS (one search per line below, run each):
+HARD DATE RULE: Only include results published AFTER ${cutoffHuman}. 
+- If a result has no visible date in the search snippet, skip it.
+- Do not guess dates. If uncertain, omit.
+- Return empty array for a platform if nothing recent found — do not fill with old content.
+
+PLATFORM SEARCH INSTRUCTIONS:
 ${platformInstructions}
 
-DATE ENFORCEMENT: Before adding any result to output, verify its published date is after ${cutoffStr}. If you cannot confirm the date is recent enough, omit the result entirely.
-
-OUTPUT: Raw JSON array only. No markdown, no preamble. Each item:
-{"platform":"<${platforms.join("|")}>","title":"<80 chars>","url":"<exact url>","date":"<Mon DD YYYY>","author":"<handle>","summary":"<1 sentence>","comment":"<2-3 sentences matching style, cite 1 specific number>","type":"<note|post|thread|comment>"}
-
-For Substack, set "type":"note" if URL contains /note/ or /@, else "type":"post".`;
+OUTPUT FORMAT: Raw JSON array only. No markdown, no preamble, no explanation.
+Each object: {"platform":"X/Twitter|Substack|Reddit","title":"<80 chars>","url":"<exact full url>","date":"<Mon DD YYYY>","author":"<handle or username>","summary":"<1 sentence argument>","comment":"<2-3 sentences: match investor style, cite 1 specific number or ratio>","type":"<note|post|thread|comment>"}`;
 }
+
 
 function buildRegenPrompt(style, positions, post) {
   const posStr = positions.filter(p => p.ticker).map(p =>
@@ -139,8 +161,8 @@ export default function SocialScanner() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          model: "claude-haiku-4-5-20251001",
-          max_tokens: 1500,
+          model: "claude-sonnet-4-20250514",
+          max_tokens: 2000,
           system: buildSystemPrompt(style, positions, platforms, days),
           tools: [{ type: "web_search_20250305", name: "web_search" }],
           messages: [{ role: "user", content: (() => {
@@ -474,29 +496,36 @@ export default function SocialScanner() {
                             </td>
 
                             {/* Actions */}
-                            <td style={{ padding:"14px 12px", verticalAlign:"top", width:"140px" }}>
+                            <td style={{ padding:"14px 12px", verticalAlign:"top", width:"150px" }}>
                               <div style={{ display:"flex", flexDirection:"column", gap:"6px" }}>
-                                {/* For X: open via Nitter + show note; for others: direct open */}
+
                                 {isXUrl(r.url) ? (<>
+                                  {/* X: offer both Nitter (no login) and direct x.com link */}
                                   <a href={cleanUrl(r.url, true)} target="_blank" rel="noreferrer"
-                                    title="Opens via Nitter (no login required)"
-                                    style={{ ...BB, display:"inline-block", textDecoration:"none", textAlign:"center", color:"#1d9bf0", borderColor:"#1d9bf044", fontSize:"10px" }}>↗ NITTER</a>
-                                  <div style={{ fontSize:"9px", color:"#4a5568", fontFamily:"sans-serif", lineHeight:"1.3" }}>X requires login — Nitter is a free mirror</div>
+                                    title="View without login via Nitter mirror"
+                                    style={{ ...BB, display:"inline-block", textDecoration:"none", textAlign:"center", color:"#1d9bf0", borderColor:"#1d9bf044", fontSize:"10px" }}>↗ VIEW (NITTER)</a>
+                                  <a href={cleanUrl(r.url, false)} target="_blank" rel="noreferrer"
+                                    title="Open on X directly (login required)"
+                                    style={{ ...BB, display:"inline-block", textDecoration:"none", textAlign:"center", color:"#4a5568", fontSize:"10px" }}>↗ X.COM ⚠ LOGIN</a>
+                                  <div style={{ fontSize:"9px", color:"#4a5568", fontFamily:"sans-serif", lineHeight:"1.3", fontStyle:"italic" }}>Nitter = X mirror, no login needed</div>
                                 </>) : cleanUrl(r.url) ? (
                                   <a href={cleanUrl(r.url)} target="_blank" rel="noreferrer"
                                     style={{ ...BB, display:"inline-block", textDecoration:"none", textAlign:"center", color:"#718096", fontSize:"10px" }}>↗ OPEN</a>
                                 ) : (
                                   <span style={{ ...BB, display:"inline-block", textAlign:"center", color:"#2d3748", fontSize:"10px", cursor:"not-allowed" }}>NO URL</span>
                                 )}
+
                                 <button onClick={() => copyUrl(`u${i}`, r.url)} style={{
                                   ...BB,
                                   background: copied[`u${i}`] ? "#22543d" : "transparent",
                                   borderColor: copied[`u${i}`] ? "#48bb78" : "#2d3748",
                                   color: copied[`u${i}`] ? "#48bb78" : "#718096",
                                 }}>{copied[`u${i}`] ? "✓ URL COPIED" : "COPY URL"}</button>
-                                {/* Show Note/Post type badge for Substack */}
+
                                 {r.type && r.platform === "Substack" && (
-                                  <span style={{ fontSize:"9px", color: r.type==="note" ? "#ff6719" : "#4a5568", fontFamily:"'Courier New', monospace", letterSpacing:"1px", textTransform:"uppercase" }}>{r.type}</span>
+                                  <span style={{ fontSize:"9px", color: r.type==="note" ? "#ff6719" : "#4a5568", fontFamily:"'Courier New', monospace", letterSpacing:"1px", textTransform:"uppercase" }}>
+                                    {r.type === "note" ? "📝 NOTE" : "📄 POST"}
+                                  </span>
                                 )}
                               </div>
                             </td>
