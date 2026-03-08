@@ -18,53 +18,53 @@ const DEFAULT_STYLE = `Value-oriented, data-driven, Taleb-influenced. Short and 
 
 function buildSystemPrompt(style, positions, platforms, days) {
   const posStr = positions.filter(p => p.ticker).map(p =>
-    `- ${p.ticker}: ${p.direction}${p.structure ? ` via ${p.structure}` : ""}${p.notes ? ` — ${p.notes}` : ""}`
-  ).join("\n") || "None specified.";
-  return `You are a financial research assistant helping a seasoned investment professional (ex-PE, M&A background, value investing focus) draft social media comments.
+    `${p.ticker} ${p.direction}${p.structure ? ` (${p.structure})` : ""}`
+  ).join(", ") || "none";
 
-INVESTING STYLE:
-${style}
+  // Compute hard cutoff date string for search operators
+  const cutoff = new Date();
+  cutoff.setDate(cutoff.getDate() - days);
+  const cutoffStr = cutoff.toISOString().split("T")[0]; // YYYY-MM-DD
+  const cutoffHuman = cutoff.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 
-CURRENT POSITIONS:
-${posStr}
+  // Per-platform search instructions
+  const platformInstructions = platforms.map(p => {
+    if (p === "X/Twitter") return `X/Twitter: search [topic] site:x.com after:${cutoffStr} — look for tweet threads and replies with analysis`;
+    if (p === "Substack") return `Substack: run TWO separate searches:
+      1. [topic] site:substack.com/p/ after:${cutoffStr}  (long-form posts)
+      2. [topic] site:substack.com after:${cutoffStr} notes  (short Substack Notes — URLs contain /note/ or /@username)
+      Prefer Notes results (short-form, Twitter-like) over long articles.`;
+    if (p === "Reddit") return `Reddit: search [topic] site:reddit.com after:${cutoffStr} — prefer r/investing, r/stocks, r/options`;
+    return `${p}: search [topic] after:${cutoffStr}`;
+  }).join("\n");
 
-TASK: Search ${platforms.join(", ")} for posts published in the last ${days} days about the requested topic or stock ticker.
+  return `Financial research assistant for an ex-PE/M&A value investor.
+STYLE: ${style.slice(0, 150)}
+POSITIONS: ${posStr}
 
-Return ONLY a raw JSON array — no markdown fences, no explanation, no preamble. Each object:
-{
-  "platform": one of ${platforms.map(p => `"${p}"`).join(", ")},
-  "title": "post title or opening line (max 80 chars)",
-  "url": "direct URL to the post",
-  "date": "e.g. Feb 28, 2026",
-  "author": "author name or handle",
-  "summary": "one sentence: what argument does this post make?",
-  "comment": "2-3 sentence comment fitting the investing style. Reference positions when natural. Cite a number or ratio. Never generic."
-}
+TASK: Find 2-3 results per platform about the topic. STRICT DATE RULE: only include content published AFTER ${cutoffHuman} (${cutoffStr}). Discard anything older — do not include it even if nothing else is found.
 
-Rules:
-- 3-5 posts per platform (${platforms.length * 3}-${platforms.length * 5} total)
-- Prioritise original analysis over news reposts
-- Mix of bullish, bearish, neutral
-- Prefix unverifiable URLs with [unverified]
-- Comments must sound like a real investor with conviction`;
+SEARCH INSTRUCTIONS (one search per line below, run each):
+${platformInstructions}
+
+DATE ENFORCEMENT: Before adding any result to output, verify its published date is after ${cutoffStr}. If you cannot confirm the date is recent enough, omit the result entirely.
+
+OUTPUT: Raw JSON array only. No markdown, no preamble. Each item:
+{"platform":"<${platforms.join("|")}>","title":"<80 chars>","url":"<exact url>","date":"<Mon DD YYYY>","author":"<handle>","summary":"<1 sentence>","comment":"<2-3 sentences matching style, cite 1 specific number>","type":"<note|post|thread|comment>"}
+
+For Substack, set "type":"note" if URL contains /note/ or /@, else "type":"post".`;
 }
 
 function buildRegenPrompt(style, positions, post) {
   const posStr = positions.filter(p => p.ticker).map(p =>
-    `- ${p.ticker}: ${p.direction}${p.structure ? ` via ${p.structure}` : ""}${p.notes ? ` — ${p.notes}` : ""}`
-  ).join("\n") || "None specified.";
-  return `You are drafting an alternative social media comment for a seasoned investor.
+    `${p.ticker} ${p.direction}${p.structure ? ` (${p.structure})` : ""}`
+  ).join(", ") || "none";
+  return `Investor style: ${style.slice(0, 120)}
+Positions: ${posStr}
+Post: "${post.title}" — ${post.summary}
+Original: ${post.comment}
 
-INVESTING STYLE: ${style}
-CURRENT POSITIONS:\n${posStr}
-
-POST:
-Platform: ${post.platform}
-Title: ${post.title}
-Summary: ${post.summary}
-Original comment: ${post.comment}
-
-Write ONE alternative 2-3 sentence comment. Different angle, same voice. Return ONLY the comment text — no JSON, no quotes, no preamble.`;
+Write ONE alternative 2-3 sentence comment. Different angle, same voice. Return comment text only.`;
 }
 
 function EditableComment({ value, onChange }) {
@@ -139,11 +139,16 @@ export default function SocialScanner() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          model: "claude-sonnet-4-20250514",
-          max_tokens: 4000,
+          model: "claude-haiku-4-5-20251001",
+          max_tokens: 1500,
           system: buildSystemPrompt(style, positions, platforms, days),
           tools: [{ type: "web_search_20250305", name: "web_search" }],
-          messages: [{ role: "user", content: `Search for posts from the last ${days} days about: ${topic.trim()}\n\nReturn results as a raw JSON array only.` }]
+          messages: [{ role: "user", content: (() => {
+            const cutoff = new Date();
+            cutoff.setDate(cutoff.getDate() - days);
+            const cutoffStr = cutoff.toISOString().split("T")[0];
+            return `Search for content published after ${cutoffStr} about: ${topic.trim()}\n\nStrict rule: omit any result you cannot confirm was published after ${cutoffStr}.\n\nReturn a raw JSON array only.`;
+          })() }]
         })
       });
       const data = await res.json();
@@ -210,13 +215,18 @@ export default function SocialScanner() {
   const LS = { display:"block", fontSize:"11px", color:"#f0a500", fontFamily:"'Courier New', monospace", letterSpacing:"2px", marginBottom:"8px" };
   const BB = { border:"1px solid #2d3748", background:"transparent", color:"#718096", padding:"5px 10px", borderRadius:"3px", cursor:"pointer", fontSize:"10px", fontFamily:"'Courier New', monospace", letterSpacing:"1px", transition:"all 0.15s", whiteSpace:"nowrap" };
 
-  // Strip [unverified] prefix and ensure URL has a protocol
-  const cleanUrl = (url) => {
+  // Strip [unverified] prefix, ensure protocol, convert X to Nitter
+  const cleanUrl = (url, forNitter = false) => {
     if (!url) return "";
     let u = url.replace(/^\[unverified\]\s*/i, "").trim();
     if (u && !u.match(/^https?:\/\//i)) u = "https://" + u;
+    // Convert x.com / twitter.com to nitter for viewability
+    if (forNitter) {
+      u = u.replace(/https?:\/\/(www\.)?(x\.com|twitter\.com)/i, "https://nitter.poast.org");
+    }
     return u;
   };
+  const isXUrl = (url) => !!(url || "").match(/x\.com|twitter\.com/i);
   const copyUrl = (key, url) => {
     navigator.clipboard.writeText(cleanUrl(url)).catch(() => {});
     setCopied(prev => ({ ...prev, [key]: true }));
@@ -416,7 +426,7 @@ export default function SocialScanner() {
 
                             {/* Post */}
                             <td style={{ padding:"14px 12px", verticalAlign:"top", width:"240px" }}>
-                              <a href={cleanUrl(r.url)} target="_blank" rel="noreferrer"
+                              <a href={isXUrl(r.url) ? cleanUrl(r.url, true) : cleanUrl(r.url)} target="_blank" rel="noreferrer"
                                 style={{ color:"#e2e8f0", textDecoration:"none", fontSize:"13px", lineHeight:"1.4", display:"block", marginBottom:"5px" }}
                                 onMouseEnter={e => e.target.style.color="#f0a500"}
                                 onMouseLeave={e => e.target.style.color="#e2e8f0"}
@@ -464,13 +474,19 @@ export default function SocialScanner() {
                             </td>
 
                             {/* Actions */}
-                            <td style={{ padding:"14px 12px", verticalAlign:"top", width:"130px" }}>
+                            <td style={{ padding:"14px 12px", verticalAlign:"top", width:"140px" }}>
                               <div style={{ display:"flex", flexDirection:"column", gap:"6px" }}>
-                                {cleanUrl(r.url) ? (
+                                {/* For X: open via Nitter + show note; for others: direct open */}
+                                {isXUrl(r.url) ? (<>
+                                  <a href={cleanUrl(r.url, true)} target="_blank" rel="noreferrer"
+                                    title="Opens via Nitter (no login required)"
+                                    style={{ ...BB, display:"inline-block", textDecoration:"none", textAlign:"center", color:"#1d9bf0", borderColor:"#1d9bf044", fontSize:"10px" }}>↗ NITTER</a>
+                                  <div style={{ fontSize:"9px", color:"#4a5568", fontFamily:"sans-serif", lineHeight:"1.3" }}>X requires login — Nitter is a free mirror</div>
+                                </>) : cleanUrl(r.url) ? (
                                   <a href={cleanUrl(r.url)} target="_blank" rel="noreferrer"
                                     style={{ ...BB, display:"inline-block", textDecoration:"none", textAlign:"center", color:"#718096", fontSize:"10px" }}>↗ OPEN</a>
                                 ) : (
-                                  <span style={{ ...BB, display:"inline-block", textAlign:"center", color:"#2d3748", fontSize:"10px", cursor:"not-allowed" }}>↗ OPEN</span>
+                                  <span style={{ ...BB, display:"inline-block", textAlign:"center", color:"#2d3748", fontSize:"10px", cursor:"not-allowed" }}>NO URL</span>
                                 )}
                                 <button onClick={() => copyUrl(`u${i}`, r.url)} style={{
                                   ...BB,
@@ -478,6 +494,10 @@ export default function SocialScanner() {
                                   borderColor: copied[`u${i}`] ? "#48bb78" : "#2d3748",
                                   color: copied[`u${i}`] ? "#48bb78" : "#718096",
                                 }}>{copied[`u${i}`] ? "✓ URL COPIED" : "COPY URL"}</button>
+                                {/* Show Note/Post type badge for Substack */}
+                                {r.type && r.platform === "Substack" && (
+                                  <span style={{ fontSize:"9px", color: r.type==="note" ? "#ff6719" : "#4a5568", fontFamily:"'Courier New', monospace", letterSpacing:"1px", textTransform:"uppercase" }}>{r.type}</span>
+                                )}
                               </div>
                             </td>
                           </tr>
