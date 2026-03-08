@@ -24,55 +24,20 @@ function buildSystemPrompt(style, positions, platforms, days) {
   const cutoff = new Date();
   cutoff.setDate(cutoff.getDate() - days);
   const cutoffStr = cutoff.toISOString().split("T")[0];
-  const cutoffHuman = cutoff.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
-  const year = cutoff.getFullYear();
-  const monthYear = cutoff.toLocaleDateString("en-US", { month: "long", year: "numeric" });
+  const mo = cutoff.toLocaleDateString("en-US", { month: "short", year: "numeric" });
 
-  const platformInstructions = platforms.map(p => {
-    if (p === "X/Twitter") return `
-X/Twitter — run this exact search query:
-  "[topic] (investing OR stock OR earnings OR analysis) min_faves:10"
-  Then also try: "[topic] from:investor lang:en"
-  Pick threads/replies with actual analysis. X URLs look like: https://x.com/username/status/123456`;
-
-    if (p === "Substack") return `
-Substack — run BOTH of these searches separately:
-
-  SEARCH A (Notes — priority): "[topic] substack note ${year}"
-  Notes are short-form posts. Their URLs look like: https://substack.com/@authorname/note/p-XXXXXXXX
-  Search also for: "[topic] site:substack.com/@"
-  
-  SEARCH B (Posts — secondary): "[topic] site:substack.com/p/ ${year}"
-  
-  Return at least 1 Note if any found. Set type="note" for Notes, type="post" for articles.
-  Note URLs contain "/@" or "/note/". Post URLs contain "/p/".`;
-
-    if (p === "Reddit") return `
-Reddit — run this exact search query (do NOT use site: operator with date filters):
-  "[topic] reddit ${monthYear}"
-  Also try: "[topic] reddit.com r/investing OR r/stocks OR r/options ${year}"
-  Reddit post URLs look like: https://www.reddit.com/r/investing/comments/XXXXX/
-  Only include posts where you can confirm the date from the snippet.`;
-
-    return `${p}: search "[topic] ${monthYear}"`;
+  const searchHints = platforms.map(p => {
+    if (p === "X/Twitter")  return `X: "[topic] investing analysis" → x.com/*/status/* URLs`;
+    if (p === "Substack")   return `Substack: "[topic] substack note ${mo}" (prefer /@*/note/* URLs) then "[topic] site:substack.com/p/"`;
+    if (p === "Reddit")     return `Reddit: "[topic] reddit ${mo} r/investing OR r/stocks"`;
+    return `${p}: "[topic] ${mo}"`;
   }).join("\n");
 
-  return `Financial research assistant for an ex-PE/M&A value investor.
-STYLE: ${style.slice(0, 150)}
-POSITIONS: ${posStr}
-
-TASK: Find 2-3 results per selected platform about the topic/ticker.
-
-HARD DATE RULE: Only include results published AFTER ${cutoffHuman}. 
-- If a result has no visible date in the search snippet, skip it.
-- Do not guess dates. If uncertain, omit.
-- Return empty array for a platform if nothing recent found — do not fill with old content.
-
-PLATFORM SEARCH INSTRUCTIONS:
-${platformInstructions}
-
-OUTPUT FORMAT: Raw JSON array only. No markdown, no preamble, no explanation.
-Each object: {"platform":"X/Twitter|Substack|Reddit","title":"<80 chars>","url":"<exact full url>","date":"<Mon DD YYYY>","author":"<handle or username>","summary":"<1 sentence argument>","comment":"<2-3 sentences: match investor style, cite 1 specific number or ratio>","type":"<note|post|thread|comment>"}`;
+  return `Value investor research assistant. Style: ${style.slice(0, 100)} Positions: ${posStr}
+DATE RULE: Only results after ${cutoffStr}. Skip if date unconfirmed.
+SEARCHES (1 per platform max):
+${searchHints}
+OUTPUT: JSON array only. Each item: {"platform":"...","title":"...","url":"...","date":"Mon DD YYYY","author":"...","summary":"1 sentence","comment":"2-3 sentences citing 1 number","type":"note|post|thread"}`;
 }
 
 
@@ -160,8 +125,8 @@ export default function SocialScanner() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          model: "claude-sonnet-4-20250514",
-          max_tokens: 2000,
+          model: "claude-haiku-4-5-20251001",
+          max_tokens: 1500,
           system: buildSystemPrompt(style, positions, platforms, days),
           tools: [{ type: "web_search_20250305", name: "web_search" }],
           messages: [{ role: "user", content: (() => {
