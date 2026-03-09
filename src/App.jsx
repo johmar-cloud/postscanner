@@ -26,18 +26,30 @@ function buildSystemPrompt(style, positions, platforms, days) {
   const cutoffStr = cutoff.toISOString().split("T")[0];
   const mo = cutoff.toLocaleDateString("en-US", { month: "short", year: "numeric" });
 
-  const searchHints = platforms.map(p => {
-    if (p === "X/Twitter")  return `X: "[topic] investing analysis" → x.com/*/status/* URLs`;
-    if (p === "Substack")   return `Substack: "[topic] substack note ${mo}" (prefer /@*/note/* URLs) then "[topic] site:substack.com/p/"`;
-    if (p === "Reddit")     return `Reddit: "[topic] reddit ${mo} r/investing OR r/stocks"`;
-    return `${p}: "[topic] ${mo}"`;
+  // Per-platform search strategy — one search per platform, precise queries
+  const searches = platforms.map(p => {
+    if (p === "X/Twitter") return `"X/Twitter": search exactly → [topic] lang:en since:${cutoffStr}
+  URL pattern: https://x.com/USERNAME/status/TWEETID
+  Use platform value "X/Twitter" in output.`;
+    if (p === "Substack")  return `"Substack": do TWO searches:
+  1. [topic] substack.com/@  (finds Notes — short posts, URL: substack.com/@author/note/p-ID)
+  2. [topic] site:substack.com/p/ since:${cutoffStr}  (finds long articles)
+  Prefer Notes. Set type="note" for /@/ URLs, type="post" for /p/ URLs.
+  Use platform value "Substack" in output.`;
+    if (p === "Reddit")    return `"Reddit": search → [topic] reddit ${mo} investing
+  URL pattern: reddit.com/r/SUBREDDIT/comments/ID/
+  Use platform value "Reddit" in output.`;
+    return `"${p}": search → [topic] ${mo}`;
   }).join("\n");
 
-  return `Value investor research assistant. Style: ${style.slice(0, 100)} Positions: ${posStr}
-DATE RULE: Only results after ${cutoffStr}. Skip if date unconfirmed.
-SEARCHES (1 per platform max):
-${searchHints}
-OUTPUT: JSON array only. Each item: {"platform":"...","title":"...","url":"...","date":"Mon DD YYYY","author":"...","summary":"1 sentence","comment":"2-3 sentences citing 1 number","type":"note|post|thread"}`;
+  return `You are a financial research tool for a value investor.
+Investor style: ${style.slice(0, 80)}
+Positions: ${posStr}
+Only include content after ${cutoffStr}. Discard anything older.
+Run one search per platform. Extract 2-3 results per platform.
+${searches}
+Respond ONLY with a valid JSON array. No text before or after. No markdown fences.
+Schema: [{"platform":"X/Twitter|Substack|Reddit","title":"string","url":"string","date":"Mon D YYYY","author":"string","summary":"1 sentence","comment":"2-3 sentences, cite 1 number","type":"note|post|thread"}]`;
 }
 
 
@@ -154,8 +166,8 @@ export default function SocialScanner() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          model: "claude-sonnet-4-20250514",
-          max_tokens: 400,
+          model: "claude-haiku-4-5-20251001",
+          max_tokens: 300,
           messages: [{ role: "user", content: buildRegenPrompt(style, positions, results[i]) }]
         })
       });
@@ -194,8 +206,17 @@ export default function SocialScanner() {
     a.click();
   };
 
-  const filtered = filter === "All" ? results : results.filter(r => r.platform === filter);
-  const counts = results.reduce((acc, r) => { acc[r.platform] = (acc[r.platform]||0)+1; return acc; }, {});
+  // Normalize whatever the model returns to a canonical platform key
+  const normPlatform = (raw) => {
+    const s = (raw || "").toLowerCase();
+    if (s.includes("x/twitter") || s === "x" || s.includes("twitter")) return "X/Twitter";
+    if (s.includes("substack")) return "Substack";
+    if (s.includes("reddit"))   return "Reddit";
+    return raw;
+  };
+  // Attach normalized platform to each result once on parse
+  const filtered = filter === "All" ? results : results.filter(r => normPlatform(r.platform) === filter);
+  const counts = results.reduce((acc, r) => { const k = normPlatform(r.platform); acc[k] = (acc[k]||0)+1; return acc; }, {});
 
   const IS = { background:"#0d1117", border:"1px solid #2d3748", color:"#e2e8f0", padding:"8px 12px", borderRadius:"3px", fontSize:"13px", fontFamily:"Georgia, serif", outline:"none", width:"100%", boxSizing:"border-box" };
   const LS = { display:"block", fontSize:"11px", color:"#f0a500", fontFamily:"'Courier New', monospace", letterSpacing:"2px", marginBottom:"8px" };
@@ -398,7 +419,7 @@ export default function SocialScanner() {
                     </thead>
                     <tbody>
                       {filtered.map((r, i) => {
-                        const pm = PLATFORM_META[r.platform] || PLATFORM_META["Reddit"];
+                        const pm = PLATFORM_META[normPlatform(r.platform)] || PLATFORM_META["Reddit"];
                         const rg = regen[i] || {};
                         return (
                           <tr key={i} style={{ borderBottom:"1px solid #141920", transition:"background 0.1s" }}
